@@ -422,6 +422,125 @@ func TestValidateCreate(t *testing.T) {
 			wantedErr: fmt.Sprintf("the 'numberOfPhysicalDisks'[%d] and number of 'physicalDisks'[2] is not same for volume 0", numberOfPhysicalDisks),
 		},
 		{
+			name: "softwareRAIDFirstVolumeNotRAID1",
+			newBMH: &metal3api.BareMetalHost{
+				TypeMeta:   tm,
+				ObjectMeta: om,
+				Spec: metal3api.BareMetalHostSpec{
+					BMC: metal3api.BMCDetails{
+						Address:         "redfish://127.0.0.1",
+						CredentialsName: "test1",
+					},
+					RAID: &metal3api.RAIDConfig{
+						SoftwareRAIDVolumes: []metal3api.SoftwareRAIDVolume{
+							{Level: "0"},
+							{Level: "1"},
+						},
+					},
+				},
+			},
+			oldBMH:    nil,
+			wantedErr: "the first software RAID volume must have RAID level 1",
+		},
+		{
+			name: "softwareRAIDSingleVolumeNotRAID1",
+			newBMH: &metal3api.BareMetalHost{
+				TypeMeta:   tm,
+				ObjectMeta: om,
+				Spec: metal3api.BareMetalHostSpec{
+					BMC: metal3api.BMCDetails{
+						Address:         "redfish://127.0.0.1",
+						CredentialsName: "test1",
+					},
+					RAID: &metal3api.RAIDConfig{
+						SoftwareRAIDVolumes: []metal3api.SoftwareRAIDVolume{
+							{Level: "5"},
+						},
+					},
+				},
+			},
+			oldBMH:    nil,
+			wantedErr: "the first software RAID volume must have RAID level 1",
+		},
+		{
+			name: "softwareRAIDLevel5WithTwoVolumes",
+			newBMH: &metal3api.BareMetalHost{
+				TypeMeta:   tm,
+				ObjectMeta: om,
+				Spec: metal3api.BareMetalHostSpec{
+					BMC: metal3api.BMCDetails{
+						Address:         "redfish://127.0.0.1",
+						CredentialsName: "test1",
+					},
+					BootMACAddress: "01:02:03:04:05:06",
+					RAID: &metal3api.RAIDConfig{
+						SoftwareRAIDVolumes: []metal3api.SoftwareRAIDVolume{
+							{Level: "1"},
+							{Level: "5"},
+						},
+					},
+				},
+			},
+			oldBMH:    nil,
+			wantedErr: "",
+		},
+		{
+			name: "softwareRAIDLevel6NotEnoughPinnedDisks",
+			newBMH: &metal3api.BareMetalHost{
+				TypeMeta:   tm,
+				ObjectMeta: om,
+				Spec: metal3api.BareMetalHostSpec{
+					BMC: metal3api.BMCDetails{
+						Address:         "redfish://127.0.0.1",
+						CredentialsName: "test1",
+					},
+					RAID: &metal3api.RAIDConfig{
+						SoftwareRAIDVolumes: []metal3api.SoftwareRAIDVolume{
+							{Level: "1"},
+							{
+								Level: "6",
+								PhysicalDisks: []metal3api.RootDeviceHints{
+									{MinSizeGigabytes: 100},
+									{MinSizeGigabytes: 100},
+								},
+							},
+						},
+					},
+				},
+			},
+			oldBMH:    nil,
+			wantedErr: "software RAID volume 1 with level 6 requires at least 4 physicalDisks",
+		},
+		{
+			name: "softwareRAIDLevel5EnoughPinnedDisks",
+			newBMH: &metal3api.BareMetalHost{
+				TypeMeta:   tm,
+				ObjectMeta: om,
+				Spec: metal3api.BareMetalHostSpec{
+					BMC: metal3api.BMCDetails{
+						Address:         "redfish://127.0.0.1",
+						CredentialsName: "test1",
+					},
+					BootMACAddress: "01:02:03:04:05:06",
+					RAID: &metal3api.RAIDConfig{
+						SoftwareRAIDVolumes: []metal3api.SoftwareRAIDVolume{
+							{Level: "1"},
+							{
+								Level: "5",
+								PhysicalDisks: []metal3api.RootDeviceHints{
+									{MinSizeGigabytes: 100},
+									{MinSizeGigabytes: 100},
+									{MinSizeGigabytes: 100},
+								},
+							},
+						},
+					},
+				},
+			},
+			oldBMH:    nil,
+			wantedErr: "",
+		},
+		{
 			name: "validDNSName",
 			newBMH: &metal3api.BareMetalHost{
 				TypeMeta:   tm,

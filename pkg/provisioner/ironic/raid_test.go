@@ -178,6 +178,29 @@ func TestBuildTargetRAIDCfg(t *testing.T) {
 			},
 		},
 		{
+			name: "software raid with RAID6 second volume",
+			raid: &metal3api.RAIDConfig{
+				SoftwareRAIDVolumes: []metal3api.SoftwareRAIDVolume{
+					{
+						Level: "1",
+					},
+					{
+						Level: "6",
+					},
+				},
+			},
+			expected: []nodes.LogicalDisk{
+				{
+					RAIDLevel:  "1",
+					Controller: "software",
+				},
+				{
+					RAIDLevel:  "6",
+					Controller: "software",
+				},
+			},
+		},
+		{
 			name: "software raid, the level in first volume isn't RAID1",
 			raid: &metal3api.RAIDConfig{
 				SoftwareRAIDVolumes: []metal3api.SoftwareRAIDVolume{

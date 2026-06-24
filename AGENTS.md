@@ -7,7 +7,7 @@ For contribution guidelines, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 | Directory | Purpose |
 |-----------|---------|
-| `apis/metal3.io/v1alpha1/` | CRD types (BareMetalHost, HostFirmwareSettings, etc.) - separate Go module |
+| `apis/metal3.io/v1alpha1/` | CRD types (BareMetalHost, HostFirmwareSettings, etc.) - separate Go module (module root is `apis/`) |
 | `internal/controller/metal3.io/` | Reconciliation logic with state machine |
 | `internal/webhooks/metal3.io/` | Validation/defaulting webhooks |
 | `pkg/provisioner/` | Provisioner interface (ironic, fixture, demo) |
@@ -25,10 +25,10 @@ Run these locally before submitting PRs:
 
 | Command | Purpose |
 |---------|---------|
-| `make test` | Full verification (generate + lint + unit) |
+| `make test` | Full verification (runs generate + lint + manifests + unit) |
 | `make generate` | Regenerate Go code (deepcopy functions) |
 | `make manifests` | Regenerate CRDs, RBAC, webhooks |
-| `make unit` | Unit tests (requires envtest - do not use `go test` directly) |
+| `make unit` | Unit tests across all 3 Go modules (root, `apis/`, `pkg/hardwareutils/`); requires `libvirt-dev` installed |
 | `make lint` | Go linting via golangci-lint (all modules) |
 | `make mod` | Verify go.mod is tidy |
 

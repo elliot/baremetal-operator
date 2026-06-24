@@ -410,8 +410,8 @@ type SoftwareRAIDVolume struct {
 	SizeGibibytes *int `json:"sizeGibibytes,omitempty"`
 
 	// RAID level for the logical disk. The following levels are supported:
-	// 0, 1 and 1+0.
-	// +kubebuilder:validation:Enum="0";"1";"1+0"
+	// 0, 1, 1+0, 5 and 6 (5 and 6 are only valid for the second volume).
+	// +kubebuilder:validation:Enum="0";"1";"1+0";"5";"6"
 	Level string `json:"level" required:"true"`
 
 	// A list of device hints, the number of items should be greater than or equal to 2.
@@ -431,7 +431,7 @@ type RAIDConfig struct {
 	// If HardwareRAIDVolumes is set this item will be invalid.
 	// The number of created Software RAID devices must be 1 or 2.
 	// If there is only one Software RAID device, it has to be a RAID-1.
-	// If there are two, the first one has to be a RAID-1, while the RAID level for the second one can be 0, 1, or 1+0.
+	// If there are two, the first one has to be a RAID-1, while the RAID level for the second one can be 0, 1, 1+0, 5, or 6.
 	// As the first RAID device will be the deployment device,
 	// enforcing a RAID-1 reduces the risk of ending up with a non-booting host in case of a disk failure.
 	// Software RAID will always be deleted.
