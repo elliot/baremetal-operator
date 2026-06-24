@@ -196,6 +196,32 @@ func validateRAID(r *metal3api.RAIDConfig) []error {
 		}
 	}
 
+	// The first software RAID volume is the deployment device and must be a
+	// RAID-1, so that a single disk failure does not leave the host unbootable.
+	// Ironic enforces this; validate here so misconfigurations are rejected at
+	// admission instead of failing late during manual cleaning.
+	if len(r.SoftwareRAIDVolumes) > 0 && r.SoftwareRAIDVolumes[0].Level != "1" {
+		errs = append(errs, errors.New("the first software RAID volume must have RAID level 1"))
+	}
+
+	// RAID levels 5 and 6 need a minimum number of backing disks. We can only
+	// check this when the disks are pinned via physicalDisks; an empty list
+	// means Ironic spans all available disks.
+	const (
+		raid5MinPhysicalDisks = 3
+		raid6MinPhysicalDisks = 4
+	)
+	minPhysicalDisksByLevel := map[string]int{
+		"5": raid5MinPhysicalDisks,
+		"6": raid6MinPhysicalDisks,
+	}
+	for index, volume := range r.SoftwareRAIDVolumes {
+		minDisks, ok := minPhysicalDisksByLevel[volume.Level]
+		if ok && len(volume.PhysicalDisks) != 0 && len(volume.PhysicalDisks) < minDisks {
+			errs = append(errs, fmt.Errorf("software RAID volume %d with level %s requires at least %d physicalDisks", index, volume.Level, minDisks))
+		}
+	}
+
 	return errs
 }
 

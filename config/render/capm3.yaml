@@ -434,7 +434,7 @@ spec:
                       If HardwareRAIDVolumes is set this item will be invalid.
                       The number of created Software RAID devices must be 1 or 2.
                       If there is only one Software RAID device, it has to be a RAID-1.
-                      If there are two, the first one has to be a RAID-1, while the RAID level for the second one can be 0, 1, or 1+0.
+                      If there are two, the first one has to be a RAID-1, while the RAID level for the second one can be 0, 1, 1+0, 5, or 6.
                       As the first RAID device will be the deployment device,
                       enforcing a RAID-1 reduces the risk of ending up with a non-booting host in case of a disk failure.
                       Software RAID will always be deleted.
@@ -445,11 +445,13 @@ spec:
                         level:
                           description: |-
                             RAID level for the logical disk. The following levels are supported:
-                            0, 1 and 1+0.
+                            0, 1, 1+0, 5 and 6 (5 and 6 are only valid for the second volume).
                           enum:
                           - "0"
                           - "1"
                           - 1+0
+                          - "5"
+                          - "6"
                           type: string
                         physicalDisks:
                           description: A list of device hints, the number of items
@@ -1183,7 +1185,7 @@ spec:
                           If HardwareRAIDVolumes is set this item will be invalid.
                           The number of created Software RAID devices must be 1 or 2.
                           If there is only one Software RAID device, it has to be a RAID-1.
-                          If there are two, the first one has to be a RAID-1, while the RAID level for the second one can be 0, 1, or 1+0.
+                          If there are two, the first one has to be a RAID-1, while the RAID level for the second one can be 0, 1, 1+0, 5, or 6.
                           As the first RAID device will be the deployment device,
                           enforcing a RAID-1 reduces the risk of ending up with a non-booting host in case of a disk failure.
                           Software RAID will always be deleted.
@@ -1194,11 +1196,13 @@ spec:
                             level:
                               description: |-
                                 RAID level for the logical disk. The following levels are supported:
-                                0, 1 and 1+0.
+                                0, 1, 1+0, 5 and 6 (5 and 6 are only valid for the second volume).
                               enum:
                               - "0"
                               - "1"
                               - 1+0
+                              - "5"
+                              - "6"
                               type: string
                             physicalDisks:
                               description: A list of device hints, the number of items
