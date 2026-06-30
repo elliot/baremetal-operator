@@ -361,10 +361,10 @@ func newFakeIronicClient(endpoint string) *gophercloud.ServiceClient {
 	return client
 }
 
-func newTestCacheFactory(cacheTTL time.Duration) ironicProvisionerFactory {
-	return ironicProvisionerFactory{
+func newTestCacheFactory(cacheTTL time.Duration) *ironicProvisionerFactory {
+	return &ironicProvisionerFactory{
 		log:      logr.Discard(),
-		cache:    new(ironicProvisionerCache),
+		caches:   map[string]*ironicProvisionerCache{},
 		cacheTTL: cacheTTL,
 	}
 }
@@ -377,13 +377,13 @@ func TestRefreshCachePopulatesOnFirstCall(t *testing.T) {
 	factory := newTestCacheFactory(5 * time.Second)
 	client := newFakeIronicClient(ironic.Endpoint())
 
-	ironicClient, features, err := factory.refreshCache(t.Context(), func() (*gophercloud.ServiceClient, error) {
+	ironicClient, features, err := factory.refreshCache(t.Context(), factory.cacheFor(""), func() (*gophercloud.ServiceClient, error) {
 		return client, nil
 	})
 	require.NoError(t, err)
 	assert.Equal(t, 95, features.MaxVersion)
 	assert.NotNil(t, ironicClient)
-	assert.True(t, time.Now().Before(factory.cache.expiresAt))
+	assert.True(t, time.Now().Before(factory.cacheFor("").expiresAt))
 }
 
 func TestRefreshCacheReturnsCachedValues(t *testing.T) {
@@ -400,11 +400,11 @@ func TestRefreshCacheReturnsCachedValues(t *testing.T) {
 		return client, nil
 	}
 
-	_, _, err := factory.refreshCache(t.Context(), createClient)
+	_, _, err := factory.refreshCache(t.Context(), factory.cacheFor(""), createClient)
 	require.NoError(t, err)
 	assert.Equal(t, 1, callCount)
 
-	ironicClient, features, err := factory.refreshCache(t.Context(), createClient)
+	ironicClient, features, err := factory.refreshCache(t.Context(), factory.cacheFor(""), createClient)
 	require.NoError(t, err)
 	assert.Equal(t, 1, callCount, "createClient should not be called again while cache is fresh")
 	assert.Equal(t, 95, features.MaxVersion)
@@ -425,13 +425,13 @@ func TestRefreshCacheRefreshesAfterExpiry(t *testing.T) {
 		return client, nil
 	}
 
-	_, _, err := factory.refreshCache(t.Context(), createClient)
+	_, _, err := factory.refreshCache(t.Context(), factory.cacheFor(""), createClient)
 	require.NoError(t, err)
 	assert.Equal(t, 1, callCount)
 
 	time.Sleep(2 * time.Millisecond)
 
-	_, _, err = factory.refreshCache(t.Context(), createClient)
+	_, _, err = factory.refreshCache(t.Context(), factory.cacheFor(""), createClient)
 	require.NoError(t, err)
 	assert.Equal(t, 2, callCount, "createClient should be called again after expiry")
 }
@@ -445,12 +445,12 @@ func TestRefreshCacheDoesNotCacheOnError(t *testing.T) {
 		return nil, errors.New("connection refused")
 	}
 
-	_, _, err := factory.refreshCache(t.Context(), createClient)
+	_, _, err := factory.refreshCache(t.Context(), factory.cacheFor(""), createClient)
 	require.Error(t, err)
 	assert.Equal(t, 1, callCount)
-	assert.True(t, factory.cache.expiresAt.IsZero(), "cache expiry should not be set on error")
+	assert.True(t, factory.cacheFor("").expiresAt.IsZero(), "cache expiry should not be set on error")
 
-	_, _, err = factory.refreshCache(t.Context(), createClient)
+	_, _, err = factory.refreshCache(t.Context(), factory.cacheFor(""), createClient)
 	require.Error(t, err)
 	assert.Equal(t, 2, callCount, "should retry after previous failure")
 }
@@ -463,11 +463,11 @@ func TestRefreshCacheDoesNotCacheOnIronicFailure(t *testing.T) {
 	factory := newTestCacheFactory(5 * time.Second)
 	client := newFakeIronicClient(ironic.Endpoint())
 
-	_, _, err := factory.refreshCache(t.Context(), func() (*gophercloud.ServiceClient, error) {
+	_, _, err := factory.refreshCache(t.Context(), factory.cacheFor(""), func() (*gophercloud.ServiceClient, error) {
 		return client, nil
 	})
 	require.ErrorIs(t, err, provisioner.ErrNotReady)
-	assert.True(t, factory.cache.expiresAt.IsZero())
+	assert.True(t, factory.cacheFor("").expiresAt.IsZero())
 }
 
 func TestRefreshCacheDoesNotCacheOnNoDrivers(t *testing.T) {
@@ -478,11 +478,11 @@ func TestRefreshCacheDoesNotCacheOnNoDrivers(t *testing.T) {
 	factory := newTestCacheFactory(5 * time.Second)
 	client := newFakeIronicClient(ironic.Endpoint())
 
-	_, _, err := factory.refreshCache(t.Context(), func() (*gophercloud.ServiceClient, error) {
+	_, _, err := factory.refreshCache(t.Context(), factory.cacheFor(""), func() (*gophercloud.ServiceClient, error) {
 		return client, nil
 	})
 	require.ErrorIs(t, err, provisioner.ErrNotReady)
-	assert.True(t, factory.cache.expiresAt.IsZero())
+	assert.True(t, factory.cacheFor("").expiresAt.IsZero())
 }
 
 func TestRefreshCacheDisabled(t *testing.T) {
@@ -499,12 +499,12 @@ func TestRefreshCacheDisabled(t *testing.T) {
 		return client, nil
 	}
 
-	_, features, err := factory.refreshCache(t.Context(), createClient)
+	_, features, err := factory.refreshCache(t.Context(), factory.cacheFor(""), createClient)
 	require.NoError(t, err)
 	assert.Equal(t, 95, features.MaxVersion)
 
-	_, _, err = factory.refreshCache(t.Context(), createClient)
+	_, _, err = factory.refreshCache(t.Context(), factory.cacheFor(""), createClient)
 	require.NoError(t, err)
 	assert.Equal(t, 2, callCount, "createClient should always be called when cache is disabled")
-	assert.True(t, factory.cache.expiresAt.IsZero(), "cache should not be populated when disabled")
+	assert.True(t, factory.cacheFor("").expiresAt.IsZero(), "cache should not be populated when disabled")
 }

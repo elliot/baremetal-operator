@@ -598,6 +598,24 @@ type BareMetalHostSpec struct {
 	// +optional
 	// +kubebuilder:validation:Enum=disabled;agent
 	InspectionMode InspectionMode `json:"inspectionMode,omitempty"`
+
+	// ConductorGroup is the Ironic conductor group used to manage this host.
+	// Nodes assigned to a conductor group are only managed by Ironic conductors
+	// in that group, enabling per-site conductor isolation within a shared Ironic
+	// deployment. An empty value (the default) means any conductor may manage the
+	// host. Allowed characters: a-z, A-Z, 0-9, underscore, hyphen, period.
+	// +optional
+	// +kubebuilder:validation:MaxLength=255
+	// +kubebuilder:validation:Pattern=`^[a-zA-Z0-9_\-\.]*$`
+	ConductorGroup string `json:"conductorGroup,omitempty"`
+
+	// IronicConfigRef references an Ironic custom resource (from the
+	// ironic-standalone-operator) in the operator's namespace. When set, this
+	// host is managed by that Ironic instance instead of the globally configured
+	// one. This field is immutable once the host has been registered with an
+	// Ironic instance.
+	// +optional
+	IronicConfigRef *corev1.LocalObjectReference `json:"ironicConfigRef,omitempty"`
 }
 
 // AutomatedCleaningMode is the interface to enable/disable automated cleaning

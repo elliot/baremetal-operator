@@ -94,6 +94,9 @@ type ironicProvisioner struct {
 	bmcCreds bmc.Credentials
 	// the MAC address of the PXE boot interface
 	bootMACAddress string
+	// conductorGroup is the Ironic conductor group assigned to this node.
+	// Corresponds to conductor_group on the Ironic node resource.
+	conductorGroup string
 	// a client for talking to ironic
 	client *gophercloud.ServiceClient
 	// a logger configured for this host

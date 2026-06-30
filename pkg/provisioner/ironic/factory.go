@@ -46,29 +46,43 @@ type ironicProvisionerFactory struct {
 	k8sClient client.Client
 	apiReader client.Reader
 
-	// Ironic CR configuration
+	// Ironic CR configuration (global defaults; per-host IronicConfigRef may override ironicName)
 	ironicName      string
 	ironicNamespace string
 
-	// Information to cache between reconciliations
-	cache    *ironicProvisionerCache
+	// Per-Ironic-CR client caches, keyed by Ironic CR name.
+	// The empty-string key holds the cache for the global/env-var Ironic instance.
+	cachesMu sync.Mutex
+	caches   map[string]*ironicProvisionerCache
 	cacheTTL time.Duration
+}
+
+// cacheFor returns the cache entry for the given Ironic CR name, creating one if needed.
+func (f *ironicProvisionerFactory) cacheFor(name string) *ironicProvisionerCache {
+	f.cachesMu.Lock()
+	defer f.cachesMu.Unlock()
+	if c, ok := f.caches[name]; ok {
+		return c
+	}
+	c := new(ironicProvisionerCache)
+	f.caches[name] = c
+	return c
 }
 
 func NewProvisionerFactory(logger logr.Logger, havePreprovImgBuilder bool) (provisioner.Factory, error) {
 	factory := ironicProvisionerFactory{
-		log:   logger.WithName("ironic"),
-		cache: new(ironicProvisionerCache),
+		log:    logger.WithName("ironic"),
+		caches: map[string]*ironicProvisionerCache{},
 	}
 
 	err := factory.init(havePreprovImgBuilder)
-	return factory, err
+	return &factory, err
 }
 
 func NewProvisionerFactoryWithClient(logger logr.Logger, havePreprovImgBuilder bool, k8sClient client.Client, apiReader client.Reader, ironicName, ironicNamespace string) (provisioner.Factory, error) {
 	factory := ironicProvisionerFactory{
 		log:             logger.WithName("ironic"),
-		cache:           new(ironicProvisionerCache),
+		caches:          map[string]*ironicProvisionerCache{},
 		k8sClient:       k8sClient,
 		apiReader:       apiReader,
 		ironicName:      ironicName,
@@ -76,7 +90,7 @@ func NewProvisionerFactoryWithClient(logger logr.Logger, havePreprovImgBuilder b
 	}
 
 	err := factory.init(havePreprovImgBuilder)
-	return factory, err
+	return &factory, err
 }
 
 func (f *ironicProvisionerFactory) init(havePreprovImgBuilder bool) error {
@@ -149,15 +163,15 @@ func (f *ironicProvisionerFactory) init(havePreprovImgBuilder bool) error {
 	return nil
 }
 
-func (f ironicProvisionerFactory) refreshCache(ctx context.Context, createClient func() (*gophercloud.ServiceClient, error)) (*gophercloud.ServiceClient, clients.AvailableFeatures, error) {
+func (f *ironicProvisionerFactory) refreshCache(ctx context.Context, cache *ironicProvisionerCache, createClient func() (*gophercloud.ServiceClient, error)) (*gophercloud.ServiceClient, clients.AvailableFeatures, error) {
 	enableCache := f.cacheTTL > 0
 	if enableCache {
-		f.cache.lock.Lock()
-		defer f.cache.lock.Unlock()
+		cache.lock.Lock()
+		defer cache.lock.Unlock()
 
-		isExpired := time.Now().After(f.cache.expiresAt)
-		if f.cache.clientIronic != nil && f.cache.availableFeatures.MaxVersion != 0 && !isExpired {
-			return f.cache.clientIronic, f.cache.availableFeatures, nil // cache is up-to-date
+		isExpired := time.Now().After(cache.expiresAt)
+		if cache.clientIronic != nil && cache.availableFeatures.MaxVersion != 0 && !isExpired {
+			return cache.clientIronic, cache.availableFeatures, nil // cache is up-to-date
 		}
 
 		f.log.Info("client cache expired, refreshing", "TTL", f.cacheTTL, "HasGlobalClient", f.ironicName == "")
@@ -188,15 +202,15 @@ func (f ironicProvisionerFactory) refreshCache(ctx context.Context, createClient
 	if enableCache {
 		// NOTE(dtantsur): the cache is only updated on success. If validation
 		// fails, the cache stays expired until the next try.
-		f.cache.clientIronic = newClient
-		f.cache.availableFeatures = availableFeatures
-		f.cache.expiresAt = time.Now().Add(f.cacheTTL)
+		cache.clientIronic = newClient
+		cache.availableFeatures = availableFeatures
+		cache.expiresAt = time.Now().Add(f.cacheTTL)
 	}
 
 	return newClient, availableFeatures, nil
 }
 
-func (f ironicProvisionerFactory) initAvailableFeature(ctx context.Context, client *gophercloud.ServiceClient) (clients.AvailableFeatures, error) {
+func (f *ironicProvisionerFactory) initAvailableFeature(ctx context.Context, client *gophercloud.ServiceClient) (clients.AvailableFeatures, error) {
 	availableFeatures, err := clients.GetAvailableFeatures(ctx, client)
 	if err != nil {
 		f.log.Info("error caught while checking endpoint, will retry", "endpoint", client.Endpoint, "error", err)
@@ -209,7 +223,7 @@ func (f ironicProvisionerFactory) initAvailableFeature(ctx context.Context, clie
 	return availableFeatures, nil
 }
 
-func (f ironicProvisionerFactory) checkIronicConductor(ctx context.Context, client *gophercloud.ServiceClient) error {
+func (f *ironicProvisionerFactory) checkIronicConductor(ctx context.Context, client *gophercloud.ServiceClient) error {
 	pager := drivers.ListDrivers(client, drivers.ListDriversOpts{
 		Detail: false,
 	})
@@ -238,21 +252,31 @@ func (f ironicProvisionerFactory) checkIronicConductor(ctx context.Context, clie
 	return nil
 }
 
-func (f ironicProvisionerFactory) ironicProvisioner(ctx context.Context, hostData provisioner.HostData, publisher provisioner.EventPublisher) (*ironicProvisioner, error) {
+func (f *ironicProvisionerFactory) ironicProvisioner(ctx context.Context, hostData provisioner.HostData, publisher provisioner.EventPublisher) (*ironicProvisioner, error) {
 	provisionerLogger := f.log.WithValues("host", ironicNodeName(hostData.ObjectMeta))
+
+	// Determine which Ironic CR name to use: per-host override takes precedence
+	// over the globally configured ironicName.
+	effectiveIronicName := f.ironicName
+	if hostData.IronicConfigRef != nil {
+		effectiveIronicName = hostData.IronicConfigRef.Name
+	}
+
+	cache := f.cacheFor(effectiveIronicName)
 
 	var createClient func() (*gophercloud.ServiceClient, error)
 
 	// Check if we should use Ironic CR configuration (fetch fresh config on each provisioner creation)
-	if f.ironicName != "" && f.ironicNamespace != "" && f.k8sClient != nil {
+	if effectiveIronicName != "" && f.ironicNamespace != "" && f.k8sClient != nil {
+		ironicName := effectiveIronicName // capture for closure
 		createClient = func() (*gophercloud.ServiceClient, error) {
-			ironicEndpoint, ironicAuth, tlsConf, err := f.loadConfigFromIronicCR(ctx)
+			ironicEndpoint, ironicAuth, tlsConf, err := f.loadConfigFromIronicCRByName(ctx, ironicName)
 			if err != nil {
-				return nil, fmt.Errorf("failed to load configuration from Ironic resource %s/%s: %w", f.ironicNamespace, f.ironicName, err)
+				return nil, fmt.Errorf("failed to load configuration from Ironic resource %s/%s: %w", f.ironicNamespace, ironicName, err)
 			}
 
 			provisionerLogger.Info("ironic settings from Ironic resource",
-				"ironicName", f.ironicName,
+				"ironicName", ironicName,
 				"ironicNamespace", f.ironicNamespace,
 				"endpoint", ironicEndpoint,
 				"CACertFile", tlsConf.TrustedCAFile,
@@ -260,7 +284,7 @@ func (f ironicProvisionerFactory) ironicProvisioner(ctx context.Context, hostDat
 
 			ironicClient, err := clients.IronicClient(ironicEndpoint, ironicAuth, tlsConf)
 			if err != nil {
-				return nil, fmt.Errorf("failed to create a client from Ironic resource %s/%s: %w", f.ironicNamespace, f.ironicName, err)
+				return nil, fmt.Errorf("failed to create a client from Ironic resource %s/%s: %w", f.ironicNamespace, ironicName, err)
 			}
 			return ironicClient, nil
 		}
@@ -274,7 +298,7 @@ func (f ironicProvisionerFactory) ironicProvisioner(ctx context.Context, hostDat
 		}
 	}
 
-	clientIronic, availableFeatures, err := f.refreshCache(ctx, createClient)
+	clientIronic, availableFeatures, err := f.refreshCache(ctx, cache, createClient)
 	if err != nil {
 		return nil, err
 	}
@@ -287,6 +311,7 @@ func (f ironicProvisionerFactory) ironicProvisioner(ctx context.Context, hostDat
 		bmcAddress:              hostData.BMCAddress,
 		disableCertVerification: hostData.DisableCertificateVerification,
 		bootMACAddress:          hostData.BootMACAddress,
+		conductorGroup:          hostData.ConductorGroup,
 		client:                  clientIronic,
 		log:                     provisionerLogger,
 		debugLog:                provisionerLogger.V(1),
@@ -300,7 +325,7 @@ func (f ironicProvisionerFactory) ironicProvisioner(ctx context.Context, hostDat
 // NewProvisioner returns a new Ironic Provisioner using the global
 // configuration for finding the Ironic services.
 // Returns provisioner.ErrNotReady if Ironic is not available yet.
-func (f ironicProvisionerFactory) NewProvisioner(ctx context.Context, hostData provisioner.HostData, publisher provisioner.EventPublisher) (provisioner.Provisioner, error) {
+func (f *ironicProvisionerFactory) NewProvisioner(ctx context.Context, hostData provisioner.HostData, publisher provisioner.EventPublisher) (provisioner.Provisioner, error) {
 	return f.ironicProvisioner(ctx, hostData, publisher)
 }
 
@@ -413,31 +438,31 @@ func ironicUnreadyReason(ironic *ironicv1alpha1.Ironic) string {
 	return ""
 }
 
-func (f *ironicProvisionerFactory) loadConfigFromIronicCR(ctx context.Context) (endpoint string, auth clients.AuthConfig, tlsConfig clients.TLSConfig, err error) {
+func (f *ironicProvisionerFactory) loadConfigFromIronicCRByName(ctx context.Context, ironicName string) (endpoint string, auth clients.AuthConfig, tlsConfig clients.TLSConfig, err error) {
 	sm := secretutils.NewSecretManager(f.log, f.k8sClient, f.apiReader)
 
 	// Get the Ironic CR
 	ironicCR := &ironicv1alpha1.Ironic{}
 	key := types.NamespacedName{
-		Name:      f.ironicName,
+		Name:      ironicName,
 		Namespace: f.ironicNamespace,
 	}
 
 	err = f.k8sClient.Get(ctx, key, ironicCR)
 	if err != nil {
-		return "", clients.AuthConfig{}, clients.TLSConfig{}, fmt.Errorf("failed to get Ironic resource %s/%s: %w", f.ironicNamespace, f.ironicName, err)
+		return "", clients.AuthConfig{}, clients.TLSConfig{}, fmt.Errorf("failed to get Ironic resource %s/%s: %w", f.ironicNamespace, ironicName, err)
 	}
 
 	// Check if the Ironic CR is ready
 	if unreadyReason := ironicUnreadyReason(ironicCR); unreadyReason != "" {
-		return "", clients.AuthConfig{}, clients.TLSConfig{}, fmt.Errorf("ironic resource %s/%s is not ready: %s", f.ironicNamespace, f.ironicName, unreadyReason)
+		return "", clients.AuthConfig{}, clients.TLSConfig{}, fmt.Errorf("ironic resource %s/%s is not ready: %s", f.ironicNamespace, ironicName, unreadyReason)
 	}
 
-	endpoint = fmt.Sprintf("http://%s.%s.svc", f.ironicName, f.ironicNamespace)
+	endpoint = fmt.Sprintf("http://%s.%s.svc", ironicName, f.ironicNamespace)
 
 	// Handle TLS
 	if ironicCR.Spec.TLS.CertificateName != "" {
-		endpoint = fmt.Sprintf("https://%s.%s.svc", f.ironicName, f.ironicNamespace)
+		endpoint = fmt.Sprintf("https://%s.%s.svc", ironicName, f.ironicNamespace)
 		tlsConfig, err = f.loadTLSConfigFromIronicCR(ctx, &sm, ironicCR)
 		if err != nil {
 			return "", clients.AuthConfig{}, clients.TLSConfig{}, err

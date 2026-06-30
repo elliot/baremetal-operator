@@ -1186,3 +1186,156 @@ func TestValidateUpdate(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateConductorGroup(t *testing.T) {
+	tm := metav1.TypeMeta{
+		Kind:       "BareMetalHost",
+		APIVersion: "metal3.io/v1alpha1",
+	}
+	om := metav1.ObjectMeta{
+		Name:      "test",
+		Namespace: "test-namespace",
+	}
+
+	tests := []struct {
+		name           string
+		conductorGroup string
+		wantedErr      string
+	}{
+		{
+			name:           "empty",
+			conductorGroup: "",
+			wantedErr:      "",
+		},
+		{
+			name:           "valid lowercase",
+			conductorGroup: "site-a",
+			wantedErr:      "",
+		},
+		{
+			name:           "valid uppercase and digits",
+			conductorGroup: "Site_A.1",
+			wantedErr:      "",
+		},
+		{
+			name:           "invalid with space",
+			conductorGroup: "site a",
+			wantedErr:      fmt.Sprintf("spec.conductorGroup %q is invalid: must be at most 255 characters and contain only a-z, A-Z, 0-9, underscore, hyphen, or period", "site a"),
+		},
+		{
+			name:           "invalid with slash",
+			conductorGroup: "site/a",
+			wantedErr:      fmt.Sprintf("spec.conductorGroup %q is invalid: must be at most 255 characters and contain only a-z, A-Z, 0-9, underscore, hyphen, or period", "site/a"),
+		},
+		{
+			name:           "too long",
+			conductorGroup: string(make([]byte, 256)),
+			wantedErr:      fmt.Sprintf("spec.conductorGroup %q is invalid: must be at most 255 characters and contain only a-z, A-Z, 0-9, underscore, hyphen, or period", string(make([]byte, 256))),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			bmh := &metal3api.BareMetalHost{
+				TypeMeta:   tm,
+				ObjectMeta: om,
+				Spec:       metal3api.BareMetalHostSpec{ConductorGroup: tt.conductorGroup},
+			}
+			webhook := &BareMetalHost{}
+			errs := webhook.validateHost(bmh)
+			if !errorArrContains(errs, tt.wantedErr) {
+				t.Errorf("validateHost() errors = %v, wantErr %q", errs, tt.wantedErr)
+			}
+		})
+	}
+}
+
+func TestValidateIronicConfigRefImmutability(t *testing.T) {
+	tm := metav1.TypeMeta{
+		Kind:       "BareMetalHost",
+		APIVersion: "metal3.io/v1alpha1",
+	}
+	om := metav1.ObjectMeta{
+		Name:      "test",
+		Namespace: "test-namespace",
+	}
+
+	tests := []struct {
+		name      string
+		oldBMH    *metal3api.BareMetalHost
+		newBMH    *metal3api.BareMetalHost
+		wantedErr string
+	}{
+		{
+			name: "no change, no provisioner ID",
+			oldBMH: &metal3api.BareMetalHost{
+				TypeMeta:   tm,
+				ObjectMeta: om,
+				Spec:       metal3api.BareMetalHostSpec{IronicConfigRef: &corev1.LocalObjectReference{Name: "ironic-a"}},
+			},
+			newBMH: &metal3api.BareMetalHost{
+				TypeMeta:   tm,
+				ObjectMeta: om,
+				Spec:       metal3api.BareMetalHostSpec{IronicConfigRef: &corev1.LocalObjectReference{Name: "ironic-a"}},
+			},
+			wantedErr: "",
+		},
+		{
+			name: "change allowed before registration",
+			oldBMH: &metal3api.BareMetalHost{
+				TypeMeta:   tm,
+				ObjectMeta: om,
+				Spec:       metal3api.BareMetalHostSpec{IronicConfigRef: &corev1.LocalObjectReference{Name: "ironic-a"}},
+				Status:     metal3api.BareMetalHostStatus{Provisioning: metal3api.ProvisionStatus{ID: ""}},
+			},
+			newBMH: &metal3api.BareMetalHost{
+				TypeMeta:   tm,
+				ObjectMeta: om,
+				Spec:       metal3api.BareMetalHostSpec{IronicConfigRef: &corev1.LocalObjectReference{Name: "ironic-b"}},
+				Status:     metal3api.BareMetalHostStatus{Provisioning: metal3api.ProvisionStatus{ID: ""}},
+			},
+			wantedErr: "",
+		},
+		{
+			name: "change rejected after registration",
+			oldBMH: &metal3api.BareMetalHost{
+				TypeMeta:   tm,
+				ObjectMeta: om,
+				Spec:       metal3api.BareMetalHostSpec{IronicConfigRef: &corev1.LocalObjectReference{Name: "ironic-a"}},
+				Status:     metal3api.BareMetalHostStatus{Provisioning: metal3api.ProvisionStatus{ID: "some-uuid"}},
+			},
+			newBMH: &metal3api.BareMetalHost{
+				TypeMeta:   tm,
+				ObjectMeta: om,
+				Spec:       metal3api.BareMetalHostSpec{IronicConfigRef: &corev1.LocalObjectReference{Name: "ironic-b"}},
+				Status:     metal3api.BareMetalHostStatus{Provisioning: metal3api.ProvisionStatus{ID: "some-uuid"}},
+			},
+			wantedErr: "spec.ironicConfigRef is immutable after the host has been registered with an Ironic instance",
+		},
+		{
+			name: "remove after registration rejected",
+			oldBMH: &metal3api.BareMetalHost{
+				TypeMeta:   tm,
+				ObjectMeta: om,
+				Spec:       metal3api.BareMetalHostSpec{IronicConfigRef: &corev1.LocalObjectReference{Name: "ironic-a"}},
+				Status:     metal3api.BareMetalHostStatus{Provisioning: metal3api.ProvisionStatus{ID: "some-uuid"}},
+			},
+			newBMH: &metal3api.BareMetalHost{
+				TypeMeta:   tm,
+				ObjectMeta: om,
+				Spec:       metal3api.BareMetalHostSpec{IronicConfigRef: nil},
+				Status:     metal3api.BareMetalHostStatus{Provisioning: metal3api.ProvisionStatus{ID: "some-uuid"}},
+			},
+			wantedErr: "spec.ironicConfigRef is immutable after the host has been registered with an Ironic instance",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			webhook := &BareMetalHost{}
+			if err := webhook.validateChanges(tt.oldBMH, tt.newBMH); !errorArrContains(err, tt.wantedErr) {
+				t.Errorf("validateChanges() error = %v, wantErr %q", err, tt.wantedErr)
+			}
+		})
+	}
+}

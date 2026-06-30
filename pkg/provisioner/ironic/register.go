@@ -145,6 +145,10 @@ func (p *ironicProvisioner) Register(ctx context.Context, data provisioner.Manag
 		// The updater only updates disable_power_off if it has changed
 		updater.SetTopLevelOpt("disable_power_off", data.DisablePowerOff, ironicNode.DisablePowerOff)
 
+		// Reconcile conductor_group: Ironic allows this change in enroll/manageable states
+		// and the existing tryUpdateNode call below will apply the patch.
+		updater.SetTopLevelOpt("conductor_group", p.conductorGroup, ironicNode.ConductorGroup)
+
 		// Update cpu_arch in Properties if specified.
 		// This is important for multi-arch deployments to ensure the correct
 		// architecture-specific IPA kernel/ramdisk is used via deploy_kernel_by_arch.
@@ -273,6 +277,7 @@ func (p *ironicProvisioner) enrollNode(ctx context.Context, data provisioner.Man
 		RAIDInterface:       bmcAccess.RAIDInterface(),
 		VendorInterface:     bmcAccess.VendorInterface(),
 		DisablePowerOff:     &data.DisablePowerOff,
+		ConductorGroup:      p.conductorGroup,
 		Properties: map[string]any{
 			"capabilities": buildCapabilitiesValue(nil, data.BootMode),
 			"cpu_arch":     data.CPUArchitecture,
