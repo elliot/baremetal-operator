@@ -66,9 +66,9 @@ func TestProvisionerIsReady(t *testing.T) {
 			})
 			require.NoError(t, err)
 
-			factory := ironicProvisionerFactory{
+			factory := &ironicProvisionerFactory{
 				log:          logr.Discard(),
-				cache:        new(ironicProvisionerCache),
+				caches:       map[string]*ironicProvisionerCache{},
 				cacheTTL:     5 * time.Second,
 				clientIronic: client,
 			}

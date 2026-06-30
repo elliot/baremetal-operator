@@ -1926,3 +1926,94 @@ func TestRegisterNewNodeWithoutBootMACButWithHardwareData(t *testing.T) {
 	assert.True(t, portMACs["11:22:33:44:55:66"], "First NIC should have PXE enabled")
 	assert.False(t, portMACs["77:88:99:aa:bb:cc"], "Second NIC should have PXE disabled")
 }
+
+func TestRegisterCreateNodeWithConductorGroup(t *testing.T) {
+	host := makeHost()
+	host.Spec.BootMACAddress = ""
+	host.Spec.Image = nil
+	host.Spec.ConductorGroup = "site-a"
+	host.Status.Provisioning.ID = ""
+
+	var createdNode *nodes.Node
+	createCallback := func(node nodes.Node) {
+		createdNode = &node
+	}
+
+	ironic := testserver.NewIronic(t).WithDrivers().CreateNodes(createCallback).NoNode(host.Namespace + nameSeparator + host.Name).NoNode(host.Name)
+	ironic.AddDefaultResponse("/v1/nodes/node-0", "PATCH", http.StatusOK, "{}")
+	ironic.Start()
+	defer ironic.Stop()
+
+	auth := clients.AuthConfig{Type: clients.NoAuth}
+	prov, err := newProvisionerWithSettings(host, bmc.Credentials{}, nullEventPublisher, ironic.Endpoint(), auth)
+	if err != nil {
+		t.Fatalf("could not create provisioner: %s", err)
+	}
+
+	result, _, err := prov.Register(t.Context(), provisioner.ManagementAccessData{}, false, false)
+	if err != nil {
+		t.Fatalf("error from Register: %s", err)
+	}
+	assert.Empty(t, result.ErrorMessage)
+	require.NotNil(t, createdNode)
+	assert.Equal(t, "site-a", createdNode.ConductorGroup)
+}
+
+func TestRegisterExistingNodeConductorGroupUpdate(t *testing.T) {
+	host := makeHost()
+	host.Spec.BootMACAddress = ""
+	host.Spec.ConductorGroup = "site-b"
+	host.Status.Provisioning.ID = "uuid"
+
+	ironic := testserver.NewIronic(t).
+		Node(nodes.Node{
+			Name:           host.Namespace + nameSeparator + host.Name,
+			UUID:           "uuid",
+			ConductorGroup: "site-a",
+			// Use Verifying so Register() returns early after the first PATCH
+			// (before configureNode would send a second PATCH), keeping the
+			// test focused on the conductor_group update operation.
+			ProvisionState: string(nodes.Verifying),
+			DriverInfo: map[string]any{
+				"test_address":  "test.bmc",
+				"test_username": "",
+				"test_password": "******",
+				"test_port":     "42",
+			},
+			Properties: map[string]any{"capabilities": ""},
+		}).NodeUpdate(nodes.Node{
+		UUID:           "uuid",
+		ConductorGroup: "site-b",
+		// Keep ProvisionState as Verifying in the PATCH response so Register()
+		// returns early without calling configureNode (which would send a second
+		// PATCH, making GetLastNodeUpdateRequestFor return the wrong update list).
+		ProvisionState: string(nodes.Verifying),
+	})
+	ironic.Start()
+	defer ironic.Stop()
+
+	auth := clients.AuthConfig{Type: clients.NoAuth}
+	prov, err := newProvisionerWithSettings(host, bmc.Credentials{}, nullEventPublisher, ironic.Endpoint(), auth)
+	if err != nil {
+		t.Fatalf("could not create provisioner: %s", err)
+	}
+
+	result, provID, err := prov.Register(t.Context(), provisioner.ManagementAccessData{}, false, false)
+	if err != nil {
+		t.Fatalf("error from Register: %s", err)
+	}
+	assert.Empty(t, result.ErrorMessage)
+	assert.Equal(t, "uuid", provID)
+
+	updates := ironic.GetLastNodeUpdateRequestFor("uuid")
+	var conductorGroupUpdate *nodes.UpdateOperation
+	for i := range updates {
+		if updates[i].Path == "/conductor_group" {
+			conductorGroupUpdate = &updates[i]
+			break
+		}
+	}
+	require.NotNil(t, conductorGroupUpdate, "expected conductor_group update operation")
+	assert.Equal(t, nodes.AddOp, conductorGroupUpdate.Op) // clients package uses AddOp for both add and replace
+	assert.Equal(t, "site-b", conductorGroupUpdate.Value)
+}

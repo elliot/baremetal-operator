@@ -9,6 +9,7 @@ import (
 	"github.com/metal3-io/baremetal-operator/apis/metal3.io/v1alpha1/profile"
 	"github.com/metal3-io/baremetal-operator/pkg/hardwareutils/bmc"
 	"github.com/metal3-io/baremetal-operator/pkg/imageprovider"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -31,6 +32,12 @@ type HostData struct {
 	DisableCertificateVerification bool
 	BootMACAddress                 string
 	ProvisionerID                  string
+	// ConductorGroup is the Ironic conductor group for this host (maps to
+	// conductor_group on the Ironic node). Empty means any conductor may manage it.
+	ConductorGroup string
+	// IronicConfigRef names an Ironic CR in the operator's namespace. When set,
+	// this host is dispatched to that Ironic instance rather than the global one.
+	IronicConfigRef *corev1.LocalObjectReference
 }
 
 func BuildHostData(host metal3api.BareMetalHost, bmcCreds bmc.Credentials) HostData {
@@ -41,14 +48,18 @@ func BuildHostData(host metal3api.BareMetalHost, bmcCreds bmc.Credentials) HostD
 		DisableCertificateVerification: host.Spec.BMC.DisableCertificateVerification,
 		BootMACAddress:                 host.Spec.BootMACAddress,
 		ProvisionerID:                  host.Status.Provisioning.ID,
+		ConductorGroup:                 host.Spec.ConductorGroup,
+		IronicConfigRef:                host.Spec.IronicConfigRef,
 	}
 }
 
 // For controllers that do not need to manage the BMC just set the host and node ID to use with Ironic API.
 func BuildHostDataNoBMC(host metal3api.BareMetalHost) HostData {
 	return HostData{
-		ObjectMeta:    *host.ObjectMeta.DeepCopy(),
-		ProvisionerID: host.Status.Provisioning.ID,
+		ObjectMeta:      *host.ObjectMeta.DeepCopy(),
+		ProvisionerID:   host.Status.Provisioning.ID,
+		ConductorGroup:  host.Spec.ConductorGroup,
+		IronicConfigRef: host.Spec.IronicConfigRef,
 	}
 }
 

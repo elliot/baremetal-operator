@@ -52,6 +52,7 @@ func newProvisionerWithSettings(host metal3api.BareMetalHost, bmcCreds bmc.Crede
 		bmcAddress:              hostData.BMCAddress,
 		disableCertVerification: hostData.DisableCertificateVerification,
 		bootMACAddress:          hostData.BootMACAddress,
+		conductorGroup:          hostData.ConductorGroup,
 		client:                  clientIronic,
 		log:                     provisionerLogger,
 		debugLog:                provisionerLogger.V(1),

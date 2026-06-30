@@ -90,6 +90,10 @@ func (webhook *BareMetalHost) validateHost(host *metal3api.BareMetalHost) []erro
 		errs = append(errs, err)
 	}
 
+	if err := validateConductorGroup(host.Spec.ConductorGroup); err != nil {
+		errs = append(errs, err)
+	}
+
 	return errs
 }
 
@@ -124,7 +128,38 @@ func (webhook *BareMetalHost) validateChanges(oldObj *metal3api.BareMetalHost, n
 			oldObj.Status.Provisioning.State))
 	}
 
+	// ironicConfigRef is immutable once the host has been registered: the Ironic node
+	// UUID in Status.Provisioning.ID is bound to a specific Ironic instance, so
+	// changing the reference would orphan the existing node.
+	if oldObj.Status.Provisioning.ID != "" {
+		oldRef := oldObj.Spec.IronicConfigRef
+		newRef := newObj.Spec.IronicConfigRef
+		oldName := ""
+		newName := ""
+		if oldRef != nil {
+			oldName = oldRef.Name
+		}
+		if newRef != nil {
+			newName = newRef.Name
+		}
+		if oldName != newName {
+			errs = append(errs, errors.New("spec.ironicConfigRef is immutable after the host has been registered with an Ironic instance"))
+		}
+	}
+
 	return errs
+}
+
+var conductorGroupRE = regexp.MustCompile(`^[a-zA-Z0-9_\-\.]*$`)
+
+func validateConductorGroup(group string) error {
+	if group == "" {
+		return nil
+	}
+	if len(group) > 255 || !conductorGroupRE.MatchString(group) {
+		return fmt.Errorf("spec.conductorGroup %q is invalid: must be at most 255 characters and contain only a-z, A-Z, 0-9, underscore, hyphen, or period", group)
+	}
+	return nil
 }
 
 func validateBMCAccess(host *metal3api.BareMetalHost, bmcAccess bmc.AccessDetails) []error {
